@@ -35,9 +35,10 @@ DET_COL = dict(zip(DETECTORS.values(), ["#d99a00", "#e87ba4", "#007a5e", "#6250d
 DET_MARK = dict(zip(DETECTORS.values(), ["o", "s", "^", "D", "v"]))
 REF_GREY, DARK = "#9ca3af", "#3d434c"
 MISS = "#d03b3b"
-W, H = 8.2, 4.7          # inches; shown at about this size on a 13.33 x 7.5 in slide
+W, H = 7.3, 4.25         # inches; the saved image (tight bbox) is <= 8.2 x 4.8 in, placed at 1:1 on a 13.33 x 7.5 in slide
 RNG = np.random.default_rng(2026)
-B = 2000
+import os
+B = int(os.environ.get("SLIDE_BOOT", 2000))
 
 plt.rcParams.update({
     "font.family": ["Inter", "DejaVu Sans"], "font.size": 15, "axes.titlesize": 15, "axes.labelsize": 15,
@@ -83,7 +84,7 @@ def s1_inflation(cell, out):
     ax.set_xticks([0, 1, 2], ["×1", "×4", "×16"])
     ax.set_xlim(-0.45, 3.25)
     ax.set_xlabel("Copies inserted into training (dose)")
-    ax.set_ylabel("Accuracy inflation vs clean items\n(percentage points)")
+    ax.set_ylabel("Inflation vs clean items\n(accuracy points)")
     ax.grid(axis="x", visible=False)
     return _save(fig, out, "s1_inflation_dose")
 
@@ -93,7 +94,7 @@ def s2_detection(avg, out):
     """Many methods x many conditions with uncertainty -> small multiples of dot + CI per detector."""
     clean = avg[avg["group"] == "clean"]
     dets = list(DETECTORS.items())
-    fig, axes = plt.subplots(1, 3, figsize=(W + 1.2, H + 0.2), sharey=True)
+    fig, axes = plt.subplots(1, 3, figsize=(W + 0.4, H - 0.2), sharey=True)
     rows = []
     for ax, o in zip(axes, C.OVERLAPS):
         for xi, dose in enumerate(C.DOSES):
@@ -110,7 +111,7 @@ def s2_detection(avg, out):
         ax.set_title(OVERLAP_LAB[o], loc="left", fontweight="semibold", color=OVERLAP_COL[o])
         ax.grid(axis="x", visible=False)
     axes[-1].text(2.48, 0.49, "chance", fontsize=13, color=MUTED, va="top", ha="right")
-    axes[0].set_ylabel("Detection AUROC vs 450 clean items")
+    axes[0].set_ylabel("Detection AUROC")
     axes[1].set_xlabel("Copies inserted (dose)")
     axes[0].set_ylim(0.35, 1.0)
     h = [plt.Line2D([], [], color=DET_COL[l], marker=DET_MARK[l], ls="", ms=8, label=l) for _, l in dets]
@@ -153,7 +154,7 @@ def s3_predictor(avg, out):
         rows.append({"predictor": name, "r2": r2, "lo": np.percentile(bs, 2.5), "hi": np.percentile(bs, 97.5),
                      "kind": kind})
     r = pd.DataFrame(rows)
-    fig, ax = plt.subplots(figsize=(W, H))
+    fig, ax = plt.subplots(figsize=(W - 1.4, H + 0.1))
     yy = np.arange(len(r))
     for i, row in r.iterrows():
         c = DARK if row["kind"] == "det" else REF_GREY
@@ -170,7 +171,7 @@ def s3_predictor(avg, out):
             t.set_fontweight("bold")
     ax.axvline(0, color=INK2, lw=1.2)
     ax.set_xlim(-0.05, 0.5)
-    ax.set_xlabel("Cross-validated R² for item inflation (share of variance explained)")
+    ax.set_xlabel("Cross-validated R² (item inflation)")
     ax.grid(axis="y", visible=False)
     ax.tick_params(axis="y", length=0)
     ax.legend(handles=[plt.Line2D([], [], color=DARK, marker="o", ms=9, lw=2.4, label="uses detector scores"),
@@ -183,7 +184,7 @@ def s3_predictor(avg, out):
 # ------------------------------------------------------------------ RQ3 relationship
 def s4_cell_vs_item(cell, det, agr, out, det_name="Min-K%++"):
     """Relationship between two variables -> scatter with trend + rho (left); rho with CIs per cell (right)."""
-    fig, axes = plt.subplots(1, 2, figsize=(W + 1.2, H + 0.2), gridspec_kw={"width_ratios": [1.1, 1]})
+    fig, axes = plt.subplots(1, 2, figsize=(W + 0.2, H + 0.1), gridspec_kw={"width_ratios": [1.1, 1]})
     ax = axes[0]
     a = det[det["detector"] == det_name].set_index("group")["auroc"]
     c = cell[cell["dose"] > 0].set_index("group")
@@ -192,17 +193,19 @@ def s4_cell_vs_item(cell, det, agr, out, det_name="Min-K%++"):
         ax.plot(c.loc[g, "infl_acc_pts"], a.loc[g], color=OVERLAP_COL[o], lw=2, zorder=1)
         ax.scatter(c.loc[g, "infl_acc_pts"], a.loc[g], s=110, color=OVERLAP_COL[o], marker=OVERLAP_MARK[o],
                    edgecolor="white", linewidth=1.2, zorder=3, label=OVERLAP_LAB[o])
-        ax.annotate("×16", (c.loc[g[-1], "infl_acc_pts"], a.loc[g[-1]]), xytext=(7, -4),
-                    textcoords="offset points", fontsize=13, color=INK2)
+        ax.annotate(f"{ {'exact': 'Exact', 'near_dup': 'Near-dup.', 'paraphrase': 'Paraphrase'}[o]} ×16", (c.loc[g[-1], "infl_acc_pts"], a.loc[g[-1]]),
+                    xytext=(8, -2) if o == "paraphrase" else (-8, 8), ha="left" if o == "paraphrase" else "right",
+                    va="center" if o == "paraphrase" else "baseline", textcoords="offset points", fontsize=13,
+                    color=OVERLAP_COL[o],
+                    fontweight="semibold")
     idx = [f"{o}_x{d}" for o in C.OVERLAPS for d in C.DOSES]
     rho = stats.spearmanr(c.loc[idx, "infl_p"], a.loc[idx]).statistic
     ax.axhline(0.5, color=INK2, lw=1.2, ls=(0, (4, 3)))
-    ax.text(0.98, 0.505, "chance", transform=ax.get_yaxis_transform(), ha="right", va="bottom", fontsize=13,
+    ax.text(0.98, 0.49, "chance", transform=ax.get_yaxis_transform(), ha="right", va="top", fontsize=13,
             color=MUTED)
     ax.set_xlabel("Cell inflation (accuracy points)")
     ax.set_ylabel(f"{det_name} AUROC")
     ax.set_title(f"Across the 9 cells: ρ = {rho:.2f}", loc="left", fontweight="semibold")
-    ax.legend(loc="upper left", handletextpad=0.2, borderaxespad=0.2, fontsize=13)
     ax.set_ylim(0.4, 0.95)
     ax.set_xlim(-8, 40)
     ax = axes[1]
@@ -214,12 +217,12 @@ def s4_cell_vs_item(cell, det, agr, out, det_name="Min-K%++"):
             yv = k * 3.7 + j
             ax.hlines(yv, r["rho_lo"], r["rho_hi"], color=OVERLAP_COL[o], lw=2.4)
             ax.plot(r["rho"], yv, OVERLAP_MARK[o], color=OVERLAP_COL[o], ms=9, mec="white", mew=1.1)
-            ys.append(yv); labs.append(f"{OVERLAP_LAB[o].split('-')[0].split()[0]} ×{d}")
+            ys.append(yv); labs.append(f"{ {'exact': 'Exact', 'near_dup': 'Near', 'paraphrase': 'Para.'}[o]} ×{d}")
     ax.set_yticks(ys, labs)
     ax.invert_yaxis()
     ax.axvline(0, color=INK2, lw=1.3)
-    ax.set_xlabel("Spearman ρ: score vs item inflation")
-    ax.set_title(f"Within each cell: mean ρ = {w['rho'].mean():.2f}", loc="left", fontweight="semibold")
+    ax.set_xlabel("Spearman ρ, score vs inflation")
+    ax.set_title(f"Within cells: mean ρ = {w['rho'].mean():.2f}", loc="left", fontweight="semibold")
     ax.grid(axis="y", visible=False)
     ax.tick_params(axis="y", length=0)
     fig.subplots_adjust(wspace=0.62)
@@ -244,12 +247,12 @@ def _run_summary(df):
 def s5_ablation(runs, out):
     """Contribution of components -> dot chart sorted by drop, with 95% bootstrap CIs (one run each)."""
     order = [("seed1", "Main design (seed 1)"), ("dilution", "Half filler"), ("rank8", "LoRA rank 8"),
-             ("qonly", "Question only (no answer)")]
+             ("qonly", "Question only")]
     order = [(k, l) for k, l in order if k in runs]
     summ = {k: _run_summary(runs[k]) for k, _ in order}
-    fig, axes = plt.subplots(1, 2, figsize=(W + 1.2, H), sharey=True)
-    for ax, kind, xlabel in [(axes[0], "infl", "Accuracy inflation (points, mean of doses)"),
-                             (axes[1], "auroc", "Min-K%++ AUROC at ×16")]:
+    fig, axes = plt.subplots(1, 2, figsize=(W - 1.0, H - 0.2), sharey=True)
+    for ax, kind, xlabel in [(axes[0], "infl", "Inflation (acc. points)"),
+                             (axes[1], "auroc", "Min-K%++ AUROC, ×16")]:
         for i, (k, _) in enumerate(order):
             for j, o in enumerate(C.OVERLAPS):
                 est, lo, hi = summ[k][(kind, o)]
@@ -274,7 +277,7 @@ def s5_ablation(runs, out):
 # ------------------------------------------------------------------ error analysis
 def s6_errors(by_overlap, counts, out):
     """Breakdown by error type -> horizontal bars from zero (hit vs miss), missed share labelled."""
-    fig, ax = plt.subplots(figsize=(W, H - 0.6))
+    fig, ax = plt.subplots(figsize=(W - 0.6, H - 0.6))
     bo = by_overlap.reindex(C.OVERLAPS)
     yy = np.arange(len(C.OVERLAPS))
     hit, miss = bo["hit"].to_numpy(), bo["miss"].to_numpy()
@@ -289,7 +292,7 @@ def s6_errors(by_overlap, counts, out):
     ax.set_yticks(yy, [OVERLAP_LAB[o] for o in C.OVERLAPS])
     ax.invert_yaxis()
     ax.set_xlim(0, 215)
-    ax.set_xlabel("Number of inflated contaminated items (inflation ≥ 0.10 in p(correct))")
+    ax.set_xlabel("Inflated contaminated items (Δp ≥ 0.10)")
     ax.grid(axis="y", visible=False)
     ax.tick_params(axis="y", length=0)
     ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.2), ncol=2)
